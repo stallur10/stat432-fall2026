@@ -1,0 +1,1 @@
+Why can K-means end at different groupings from different random starts even though every step lowers the objective, and how should we choose K when the within-cluster sum of squares keeps decreasing?
