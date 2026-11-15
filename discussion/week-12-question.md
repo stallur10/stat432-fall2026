@@ -1,0 +1,1 @@
+When clustering samples with thousands of genes and only a few dozen observations, how can we tell whether the clusters reflect real structure rather than noise, and why should known class labels be used only to interpret the final clustering and not to choose the method?

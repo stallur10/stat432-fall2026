@@ -1,0 +1,181 @@
+---
+pagetitle: "Homework 12"
+format:
+  html:
+    embed-resources: true
+    html-math-method: mathml
+    page-layout: article
+    toc: false
+    css: report.css
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{python}
+#| label: analysis
+#| output: false
+import numpy as np, pandas as pd, warnings
+warnings.filterwarnings("ignore")
+import matplotlib
+import matplotlib.pyplot as plt
+from sklearn.cluster import KMeans, AgglomerativeClustering, SpectralClustering
+from sklearn.mixture import GaussianMixture
+from sklearn.metrics import silhouette_score, silhouette_samples, adjusted_rand_score
+from sklearn.decomposition import PCA
+from scipy.stats import f_oneway
+
+d = pd.read_csv("data/golub.csv")
+G = d.filter(regex="^gene_").values                    # only gene columns are used for fitting
+rng = np.random.RandomState(20281)
+Z = (G - G.mean(0)) / G.std(0, ddof=1)
+keep = np.argsort(-G.var(0, ddof=1))[:1000]
+pca = PCA(5, random_state=0)
+X = pca.fit_transform(Z[:, keep])
+
+def fit(m, X, K):
+    if m == "K-means": return KMeans(K, n_init=50, random_state=0).fit_predict(X)
+    if m == "Ward": return AgglomerativeClustering(K, linkage="ward").fit_predict(X)
+    if m == "Average": return AgglomerativeClustering(K, linkage="average").fit_predict(X)
+    if m == "Spectral": return SpectralClustering(K, affinity="nearest_neighbors", n_neighbors=8, assign_labels="discretize", random_state=0).fit_predict(X)
+    if m == "GMM": return GaussianMixture(K, covariance_type="diag", n_init=10, random_state=0).fit(X).predict(X)
+
+rows = []
+for m in ["K-means", "Ward", "Average", "Spectral", "GMM"]:
+    for K in range(2, 7):
+        c = fit(m, X, K)
+        stab = np.mean([adjusted_rand_score(c[i], fit(m, X[i], K))
+                        for i in [rng.choice(len(X), 30, replace=False) for _ in range(100)]])
+        rows.append((m, K, silhouette_score(X, c), stab, np.bincount(c).min()))
+res = pd.DataFrame(rows, columns=["method", "K", "silhouette", "stability", "min_size"])
+eligible = res[(res.stability >= 0.8) & (res.min_size >= 3)]
+best = eligible.sort_values(["silhouette", "stability"], ascending=False).round(2).iloc[0]
+print(res.round(3).to_string(index=False))
+print(eligible.sort_values("silhouette", ascending=False).head(5).round(3).to_string(index=False))
+```
+
+```{python}
+#| label: selected
+#| output: false
+c = KMeans(3, n_init=50, random_state=0).fit_predict(X)
+order = np.argsort([X[c == k, 0].mean() for k in range(3)])
+c = np.array([list(order).index(k) for k in c]) + 1       # clusters numbered along PC1
+sil = silhouette_samples(X, c)
+lab = d.leukemia_type.values                                 # labels used only from here on
+tab = pd.DataFrame({"Cluster": [1, 2, 3], "n": np.bincount(c)[1:],
+                    "Mean silhouette": [sil[c == k].mean() for k in (1, 2, 3)],
+                    "ALL": [(lab[c == k] == "ALL").sum() for k in (1, 2, 3)],
+                    "AML": [(lab[c == k] == "AML").sum() for k in (1, 2, 3)]})
+F = np.array([f_oneway(*[Z[c == k, j] for k in (1, 2, 3)])[0] for j in range(Z.shape[1])])
+top = np.argsort(-F)[:25]
+print(tab.round(3).to_string(index=False)); print("overall silhouette", round(silhouette_score(X, c), 3))
+print("explained variance", pca.explained_variance_ratio_[:2].round(3))
+```
+
+::: {.report}
+
+# Clustering the Golub leukemia samples
+
+**Data and preprocessing.** The 38 samples were clustered on their 3,051 gene measurements; `sample_id` and `leukemia_type` were excluded from fitting. Each gene was standardized, the 1,000 highest-variance genes were kept, and PCA was applied; the scree plot flattens after the fifth component (each later one explains under 4.5%), so 5 components (46% of the variance) were used for all methods.
+
+**Methods and selection.** I compared K-means, Ward and average-linkage hierarchical clustering, spectral clustering (8-nearest-neighbor graph) and a diagonal Gaussian mixture for $K=2,\dots,6$ (seed 20281), using only label-free criteria: mean silhouette width and stability, the mean adjusted Rand index between the full-data clustering and clusterings of 100 random 80% subsamples. The rule, fixed in advance, was to take the highest silhouette among fits with stability at least 0.8 and every cluster of size at least 3. For four of the five methods the silhouette peaked at $K=3$ (0.32-0.33); the mixture model peaked at $K=4$ (0.28) with low stability (0.59). K-means, Ward and spectral clustering tied on silhouette (0.327; average linkage 0.321), and **K-means with $K=3$** was chosen as the most stable (0.97, versus 0.85-0.89 for the others).
+
+**Results.** Cluster 1 ($n=12$) holds all 11 AML samples and one ALL sample; clusters 2 ($n=8$) and 3 ($n=18$) contain only ALL samples, so 37 of 38 samples lie in a cluster whose majority label matches their own. PC1 (17% of the variance) separates cluster 1 from the rest, and PC2 (10%) separates cluster 2 from cluster 3. In the heatmap, cluster 2 shows a block of strongly elevated genes, and clusters 1 and 3 differ mainly in the remaining genes.
+
+```{python}
+#| label: fig
+#| fig-width: 7.3
+#| fig-height: 2.9
+#| fig-dpi: 220
+pal = ["#0072B2", "#E69F00", "#009E73"]
+fig = plt.figure(figsize=(7.3, 2.9))
+ax = fig.add_axes([0.065, 0.17, 0.33, 0.74])
+for k in (1, 2, 3):
+    for t, mk in (("ALL", "o"), ("AML", "^")):
+        s = (c == k) & (lab == t)
+        ax.scatter(X[s, 0], X[s, 1], c=pal[k - 1], marker=mk, s=34, edgecolor="black", linewidth=0.5, label=f"Cluster {k}, {t}" if s.any() else None)
+ax.set_xlabel(f"PC1 ({pca.explained_variance_ratio_[0]:.0%} of variance)", fontsize=8)
+ax.set_ylabel(f"PC2 ({pca.explained_variance_ratio_[1]:.0%})", fontsize=8)
+ax.tick_params(labelsize=7); ax.set_title("K-means (K = 3) clusters in PC space", fontsize=9)
+ax.legend(fontsize=6, frameon=False, loc="lower left", ncol=1, handletextpad=0.2, borderpad=0.2)
+
+o = np.argsort(c, kind="stable")
+H = Z[o][:, top].T
+H = (H - H.mean(1, keepdims=True)) / H.std(1, keepdims=True)
+hax = fig.add_axes([0.48, 0.17, 0.43, 0.68])
+im = hax.imshow(H, aspect="auto", cmap="RdBu_r", vmin=-2.5, vmax=2.5, interpolation="nearest")
+hax.set_yticks([]); hax.set_xticks([])
+hax.set_xlabel("Samples ordered by cluster", fontsize=8); hax.set_ylabel("25 top-ranked genes", fontsize=8)
+bar = fig.add_axes([0.48, 0.855, 0.43, 0.04])
+bar.imshow(np.array([c[o] - 1]), aspect="auto", cmap=matplotlib.colors.ListedColormap(pal), interpolation="nearest")
+bar.set_xticks([]); bar.set_yticks([])
+bar.set_title("Gene expression of the genes that best separate the clusters (descriptive)", fontsize=8, pad=3)
+cb = fig.add_axes([0.93, 0.17, 0.012, 0.68]); fig.colorbar(im, cax=cb); cb.tick_params(labelsize=6); cb.set_ylabel("standardized", fontsize=6)
+plt.show()
+```
+
+::: {.tbl}
+```{python}
+#| output: asis
+print("| Cluster | n | Mean silhouette | ALL | AML |\n|:--:|:--:|:--:|:--:|:--:|")
+for _, r in tab.iterrows():
+    print(f"| {int(r.Cluster)} | {int(r.n)} | {r['Mean silhouette']:.2f} | {int(r.ALL)} | {int(r.AML)} |")
+```
+:::
+
+**Interpretation and limits.** Without using the labels, the clustering isolated the AML samples (11 of 12 in cluster 1), and it split the ALL samples into two clusters. The supplied labels cannot explain that second split, because the file has no ALL subtype information, so I cannot say whether it reflects a real subtype, sample quality, or noise. Cluster 2 is the most coherent (silhouette 0.50) while cluster 3 is diffuse (0.25), and the overall silhouette of 0.33 indicates only moderate structure. Limits: only 38 samples; $K=3$ was chosen by internal criteria, so agreement with the two-class label is partial by construction; the preprocessing (1,000 genes, 5 components) was fixed after a scree check and a brief exploratory run; and the heatmap genes were ranked using the cluster assignments (an F statistic), so it illustrates the groups and is not a test of them.
+
+:::
+
+::: {.appendix}
+
+# Appendix: complete `SKILL.md`
+
+```markdown
+---
+name: cluster-report
+description: Compare several clustering algorithms on a numeric data table, select one without using outcome labels, and write a one-page report on the selected clustering. Use only when the user explicitly invokes /cluster-report.
+disable-model-invocation: true
+---
+
+# Cluster-and-report skill
+
+The user supplies the data file and its column roles (identifier, optional label, features) when invoking this skill. Never assume column names, class names, or expected results.
+
+## 1. Inspect
+Report n, p, missing values, feature scales, and whether the data look already transformed or normalized. Identifier and label columns are never used for fitting, preprocessing, tuning, or method selection.
+
+## 2. Preprocess (label-free, fixed before comparing methods)
+- Impute or drop missing values and say which.
+- Standardize each feature (divisor n-1) unless features are already comparable.
+- If p is much larger than n, keep the highest-variance features (about the top third, or a few hundred to a thousand), then apply PCA. Choose the number of components from the scree plot or cumulative variance, not from any label or clustering result.
+- Use the same preprocessed matrix for every method so that the criteria are comparable.
+
+## 3. Algorithms (at least three)
+Try at least three different algorithms, for example K-means (many random starts), hierarchical clustering (Ward and average linkage), spectral clustering, or a Gaussian mixture. Set and report a random seed. Tune each over K = 2 to about 6 (and over linkage, neighbors, or covariance type when relevant). An embedding such as PCA or UMAP alone is not a clustering method.
+
+## 4. Choose K and the method
+Use label-free criteria only:
+- mean silhouette width;
+- stability: the mean adjusted Rand index between the full-data clustering and clusterings of many (about 100) random 80% subsamples, evaluated on the common samples;
+- avoid clusters with fewer than 3 observations;
+- when useful, within-cluster sum of squares or the gap statistic.
+
+State the selection rule before looking at results, for example: among fits with stability of at least 0.8, take the highest silhouette, then break ties by stability and simplicity. Report the winning criteria values. Do not compare against the labels to choose anything, and do not try more settings after seeing label agreement.
+
+## 5. Interpret the selected clustering
+- Only now compare the clusters with the label, if one exists, using a cross-tabulation and a simple agreement summary. Treat labels as partial context, not ground truth.
+- Describe each cluster: size, silhouette, and the features or components that separate it. If features are chosen using the cluster assignments, say that the display is descriptive and not a test.
+- State limitations: small sample, preprocessing and K sensitivity, possible structure unrelated to the label, and that clusters are not proof of biological or causal groups.
+
+## 6. Report: strictly one printed page
+- The entire report, including all text, figures, and tables, must fit on one printed page. Verify this by printing to PDF and counting pages, and shrink content until it fits.
+- Present clustering results (assignments, plots, tables, cluster profiles) from the single selected method only.
+- Other methods may be named briefly, with their criteria values summarized in a sentence, to justify the selection. Do not show their clusters.
+- Use one compact figure (for example a PCA scatter plus a heatmap with samples ordered by cluster), at most one small table, and short paragraphs: Methods and selection, Results, Interpretation and limits.
+- Use readable font sizes, labeled axes, a colorblind-safe palette, and no code in the report.
+- Append the complete text of this skill after the report, outside the one-page limit.
+```
+
+:::
