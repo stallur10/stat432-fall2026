@@ -1,0 +1,28 @@
+# Ignore everything at the repository root.
+/*
+
+# Keep the submission structure.
+!/.gitignore
+!/discussion/
+!/homework/
+!/project/
+
+# Keep only weekly discussion questions.
+/discussion/*
+!/discussion/week-[0-9][0-9]-question.md
+
+# Keep final weekly homework reports and submitted skills.
+/homework/*
+!/homework/week-[0-9][0-9]/
+/homework/week-[0-9][0-9]/*
+!/homework/week-[0-9][0-9]/homework-[0-9][0-9].pdf
+!/homework/week-[0-9][0-9]/homework-[0-9][0-9].html
+!/homework/week-[0-9][0-9]/SKILL.md
+
+# Keep only final-project files.
+/project/*
+!/project/final-report.pdf
+!/project/final-report.html
+!/project/supplementary.pdf
+!/project/supplementary.html
+!/project/SKILL.md
